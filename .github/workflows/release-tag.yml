@@ -2,7 +2,9 @@ name: release tag
 
 # Cuts the next annotated vX.Y.Z tag on every push to main, from the commit
 # subjects since the last tag: a feature bumps the minor, anything else the
-# patch. Annotated tags only; `go install ...@latest` resolves to the newest.
+# patch. A push holding only docs/chore/ci/test/style/build/refactor commits
+# changes nothing anyone installs, so it is not tagged at all. Annotated tags
+# only; `go install ...@latest` resolves to the newest.
 
 on:
   push:
@@ -54,6 +56,16 @@ jobs:
           else
             range="$last..HEAD"
             subjects=$(git log --format=%s "$range")
+            # A push holding only docs/chore/ci/test/style/build/refactor commits
+            # changes nothing anyone installs, so it earns no tag: the next real
+            # change cuts the release. A breaking commit always earns one, and a
+            # dispatch is an explicit request, so it cuts one regardless.
+            if [ "$GITHUB_EVENT_NAME" = push ] &&
+               ! grep -qE '^[a-z]+(\([^)]*\))?!:' <<<"$subjects" &&
+               ! grep -qvE '^(docs|chore|ci|test|style|build|refactor)(\([^)]*\))?:' <<<"$subjects"; then
+              echo "nothing release-worthy in $range; not tagging"
+              exit 0
+            fi
             base=${last#v}
             major=${base%%.*}
             rest=${base#*.}
