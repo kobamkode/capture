@@ -35,3 +35,7 @@ _Avoid_: jpi, handoff, prompt, send
 **Capture id**:
 The seven hex characters between pipes in a rendered line (`- 09:15 | 0b17a3b | text`), the shape of a git short hash, unique within a Daily note; `capture find <id>` calls the capture back.
 _Avoid_: hash, uuid, key
+
+**Last capture**:
+The newest **Capture** with an id: the last capture-shaped line carrying an id column in the newest **Daily note** that holds one, whatever the day — a day with no captures does not hide the day before it. `capture find last` and `capture ask last` name it instead of an id.
+_Avoid_: latest entry, most recent note, top capture
