@@ -80,7 +80,7 @@ capture -l -w                # print the past week's captures under day headings
 capture --list --week        # same as -l -w
 capture open                 # open today's daily note in Obsidian
 capture find <id|last>       # print every capture with that id: path:line:text
-capture ask <id|last> [instr...]  # hand a capture to the pi agent, then offer to close the task
+capture ask <id|last> [...]  # hand a capture to the pi agent, then offer to close the task
 capture move                 # move the previous daily note's unfinished tasks into today's
 capture -- open              # capture the word "open"
 capture -- find <text>       # capture the word "find"

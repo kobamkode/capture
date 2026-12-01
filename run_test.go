@@ -2038,6 +2038,36 @@ func TestRunAskLastSendsTheNewestCapture(t *testing.T) {
 	}
 }
 
+// A Daily note dated ahead is one Obsidian made while browsing a future day, not
+// something already written: last must not resolve into it, or a plan would
+// mask the capture just made today.
+func TestRunLastIgnoresNotesDatedAhead(t *testing.T) {
+	vault := t.TempDir()
+	getenv := func(key string) string {
+		if key == "CAPTURE_VAULT" {
+			return vault
+		}
+		return ""
+	}
+	today := filepath.Join(vault, "2026-10-14.md")
+	ahead := filepath.Join(vault, "2026-10-15.md")
+	if err := os.WriteFile(today, []byte("- 09:00 | a1b2c3d | today capture\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ahead, []byte("- 09:00 | ffffff1 | planned tomorrow\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"find", "last"}, getenv, testClock, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatalf("run(find last): %v", err)
+	}
+	want := today + ":1:- 09:00 | a1b2c3d | today capture\n"
+	if stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+}
+
 // Closing addresses the Task by line but never flips a line that stopped
 // holding this id, so a note edited between the lookup and the answer is safe.
 func TestCloseTaskSkipsLineThatNoLongerHoldsTheID(t *testing.T) {

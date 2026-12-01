@@ -797,15 +797,20 @@ func previousDailyNote(notes dailyNotes) (string, bool, error) {
 
 // lastCaptureID resolves the "last" argument of find and ask to an id: the id
 // of the newest stored capture, i.e. the last capture line carrying an id
-// column in the newest Daily note that holds one. A line captured before ids
-// existed has no id column, so it is skipped rather than matched, and a day
-// without captures never hides the day before it.
+// column in the newest Daily note dated today or earlier that holds one. A line
+// captured before ids existed has no id column, so it is skipped rather than
+// matched, a day without captures never hides the day before it, and a note
+// dated ahead — one Obsidian made while browsing a future day — never counts.
 func lastCaptureID(notes dailyNotes) (string, error) {
 	dated, err := notes.dated()
 	if err != nil {
 		return "", err
 	}
+	today := dateOf(notes.now)
 	for _, note := range dated {
+		if note.day.After(today) {
+			continue
+		}
 		lines, err := captureLines(filepath.Join(notes.dir, note.name))
 		if err != nil {
 			return "", err
