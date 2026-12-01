@@ -55,7 +55,9 @@ jobs:
             range=HEAD
           else
             range="$last..HEAD"
-            subjects=$(git log --format=%s "$range")
+            # Merge commits carry a "Merge pull request #N" subject, which says
+            # nothing about the release: judge the commits the merge brought in.
+            subjects=$(git log --no-merges --format=%s "$range")
             # A push holding only docs/chore/ci/test/style/build/refactor commits
             # changes nothing anyone installs, so it earns no tag: the next real
             # change cuts the release. A breaking commit always earns one, and a
