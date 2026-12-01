@@ -1908,6 +1908,136 @@ func TestRunAskWordRemainsCapturable(t *testing.T) {
 	}
 }
 
+// "last" is find's and ask's stand-in for the id of the newest stored capture:
+// the last capture line carrying an id column in the newest Daily note, so the
+// entry just written can be called back without copying its id.
+func TestRunFindLastPrintsTheNewestCapture(t *testing.T) {
+	vault := t.TempDir()
+	getenv := func(key string) string {
+		if key == "CAPTURE_VAULT" {
+			return vault
+		}
+		return ""
+	}
+	older := filepath.Join(vault, "2026-10-12.md")
+	today := filepath.Join(vault, "2026-10-14.md")
+	if err := os.WriteFile(older, []byte("- 08:00 | 0badf00 | yesterday\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	todayBody := "- 09:00 | a1b2c3d | first\n- 09:10 | deadbee | newest\n- 09:20 | no id column here\n"
+	if err := os.WriteFile(today, []byte(todayBody), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"find", "last"}, getenv, testClock, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatalf("run(find last): %v", err)
+	}
+	want := today + ":2:- 09:10 | deadbee | newest\n"
+	if stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+	if got, err := os.ReadFile(today); err != nil || string(got) != todayBody {
+		t.Errorf("find last modified the Daily note: %q, %v", got, err)
+	}
+}
+
+// A day without captures must not hide the day before it: last falls back to
+// the newest note that holds an id, and a vault with none is an error.
+func TestRunLastEmptyResults(t *testing.T) {
+	cases := []struct {
+		name string
+		note string // "" = no daily note exists
+	}{
+		{"empty vault", ""},
+		{"no id column anywhere", "2026-10-14.md"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			vault := t.TempDir()
+			getenv := func(key string) string {
+				if key == "CAPTURE_VAULT" {
+					return vault
+				}
+				return ""
+			}
+			if tc.note != "" {
+				if err := os.WriteFile(filepath.Join(vault, tc.note),
+					[]byte("- 09:00 | no id here\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var stdout, stderr bytes.Buffer
+			err := run([]string{"find", "last"}, getenv, testClock, strings.NewReader(""), &stdout, &stderr)
+			if err == nil {
+				t.Fatalf("run(find last) = nil, want an error; stdout=%q", stdout.String())
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("stdout = %q, want empty", stdout.String())
+			}
+		})
+	}
+
+	t.Run("today has no captures", func(t *testing.T) {
+		vault := t.TempDir()
+		getenv := func(key string) string {
+			if key == "CAPTURE_VAULT" {
+				return vault
+			}
+			return ""
+		}
+		yesterday := filepath.Join(vault, "2026-10-13.md")
+		if err := os.WriteFile(yesterday, []byte("- 09:00 | a1b2c3d | yesterday\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if err := run([]string{"find", "last"}, getenv, testClock, strings.NewReader(""), &stdout, &stderr); err != nil {
+			t.Fatalf("run(find last): %v", err)
+		}
+		want := yesterday + ":1:- 09:00 | a1b2c3d | yesterday\n"
+		if stdout.String() != want {
+			t.Errorf("stdout = %q, want %q", stdout.String(), want)
+		}
+	})
+}
+
+func TestRunAskLastSendsTheNewestCapture(t *testing.T) {
+	vault := t.TempDir()
+	getenv := func(key string) string {
+		if key == "CAPTURE_VAULT" {
+			return vault
+		}
+		return ""
+	}
+	if err := os.WriteFile(filepath.Join(vault, "2026-10-12.md"),
+		[]byte("- 08:00 | 0badf00 | yesterday\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vault, "2026-10-14.md"),
+		[]byte("- 09:00 | a1b2c3d | first\n- 09:10 | deadbee | newest\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	opener := &recordingOpener{}
+	agent := &recordingAgent{}
+
+	var stdout, stderr bytes.Buffer
+	args := []string{"ask", "last", "what", "next?"}
+	if err := runWithAgent(args, getenv, testClock, newStatReader(os.ModeCharDevice, ""),
+		&stdout, &stderr, opener.open, agent.ask); err != nil {
+		t.Fatalf("run(ask last): %v", err)
+	}
+	want := "newest\n\nwhat next?"
+	if len(agent.prompts) != 1 || agent.prompts[0] != want {
+		t.Errorf("agent got %q, want exactly [%q]", agent.prompts, want)
+	}
+	if stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Errorf("ask on a note must be silent, got stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}
+
 // Closing addresses the Task by line but never flips a line that stopped
 // holding this id, so a note edited between the lookup and the answer is safe.
 func TestCloseTaskSkipsLineThatNoLongerHoldsTheID(t *testing.T) {
