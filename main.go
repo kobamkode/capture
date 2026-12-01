@@ -78,10 +78,10 @@ Commands:
         written can be called back without copying its id.
   ask <id|last> [instruction...]
         call a capture back into the pi agent: the capture's text and the
-        remaining words as the instruction (default: explain the capture and
-        what it was about) are handed to pi, which inherits this terminal. The
-        first hit in daily-note order is used. After pi exits successfully, an
-        open task among the hits is offered for closing: "y" flips its box in
+        remaining words as the instruction (default: what the thought means
+        and what to do about it) are handed to pi, which inherits this
+        terminal. The first hit in daily-note order is used. After pi exits
+        successfully, an open task among the hits is offered for closing: "y" flips its box in
         the daily note, anything else leaves it. No flags; stdin is not capture
         input but pi's own terminal input and the closing answer. "last"
         stands for the newest stored capture, as in find. To capture the word
@@ -647,7 +647,7 @@ func findCaptures(notes dailyNotes, id string, stdout io.Writer) error {
 
 // askDefaultInstruction is what ask tells the agent when the caller gives no
 // instruction of their own.
-const askDefaultInstruction = "Explain this capture and what it was about."
+const askDefaultInstruction = "That is a thought I wrote down: what does it mean, and what should I do about it?"
 
 // askCapture calls a capture back into the pi agent: the capture's text and the
 // caller's instruction go to the agent, which inherits this terminal. An open
