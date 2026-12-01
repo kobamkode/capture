@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"time"
 )
@@ -52,8 +53,8 @@ func randomID() (string, error) {
 
 const helpText = `Usage: capture [flags] text...
        capture open
-       capture find <id>
-       capture ask <id> [instruction...]
+       capture find <id|last>
+       capture ask <id|last> [instruction...]
        capture move
        echo "line" | capture
 
@@ -66,22 +67,25 @@ Commands:
         open today's daily note in Obsidian, creating it when missing.
         Takes no flags, text, or stdin. To capture the word itself, use the
         -- separator: capture -- open.
-  find <id>
+  find <id|last>
         print every capture whose id column equals <id>, as path:line:text.
         Reads the daily notes in $CAPTURE_VAULT (or CAPTURE_DAILY_DIR) across
         all days, oldest filename first; files whose name is not a daily note
         under CAPTURE_DAILY_FORMAT are ignored. No match is an empty result:
         no output, exit 0. Takes no flags, no stdin, and exactly one id. To
         capture the word itself, use -- : capture -- find <text>.
-  ask <id> [instruction...]
+        "last" stands for the newest stored capture, so the entry just
+        written can be called back without copying its id.
+  ask <id|last> [instruction...]
         call a capture back into the pi agent: the capture's text and the
         remaining words as the instruction (default: explain the capture and
         what it was about) are handed to pi, which inherits this terminal. The
         first hit in daily-note order is used. After pi exits successfully, an
         open task among the hits is offered for closing: "y" flips its box in
         the daily note, anything else leaves it. No flags; stdin is not capture
-        input but pi's own terminal input and the closing answer. To capture
-        the word itself, use -- : capture -- ask <text>.
+        input but pi's own terminal input and the closing answer. "last"
+        stands for the newest stored capture, as in find. To capture the word
+        itself, use -- : capture -- ask <text>.
   move
         move the unfinished tasks of the previous daily note into today's:
         append them verbatim, delete them from the source, and print what
@@ -323,11 +327,21 @@ func runWithAgent(args []string, getenv func(string) string, now time.Time, stdi
 
 	// Find is a lookup across the stored days rather than today's note: it
 	// reads the directory and never creates or writes anything.
-	if command == "find" {
-		return findCaptures(notes, flags.Args()[0], stdout)
-	}
-	if command == "ask" {
-		return askCapture(notes, flags.Args()[0], strings.Join(flags.Args()[1:], " "), stdin, stderr, agent)
+	// Find and ask address one capture by its id; "last" stands for the id of
+	// the newest stored capture, so the entry just written can be called back
+	// without a lookup.
+	if command == "find" || command == "ask" {
+		id := flags.Args()[0]
+		if id == "last" {
+			var err error
+			if id, err = lastCaptureID(notes); err != nil {
+				return err
+			}
+		}
+		if command == "find" {
+			return findCaptures(notes, id, stdout)
+		}
+		return askCapture(notes, id, strings.Join(flags.Args()[1:], " "), stdin, stderr, agent)
 	}
 
 	path := notes.notePath(now)
@@ -733,36 +747,76 @@ func dateOf(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 }
 
+// datedNote is one Daily note's filename and the day its name parses to.
+type datedNote struct {
+	name string
+	day  time.Time
+}
+
+// dated lists the Daily notes newest day first, ties on one date going to the
+// greater filename. Names are parsed instead of sorted as strings, so a layout
+// that does not start with the date still works, and a note's modification time
+// never counts.
+func (d dailyNotes) dated() ([]datedNote, error) {
+	names, err := d.names()
+	if err != nil {
+		return nil, err
+	}
+	notes := make([]datedNote, 0, len(names))
+	for _, name := range names {
+		parsed, err := time.Parse(d.layout, strings.TrimSuffix(name, ".md"))
+		if err != nil {
+			continue
+		}
+		notes = append(notes, datedNote{name: name, day: dateOf(parsed)})
+	}
+	sort.Slice(notes, func(i, j int) bool {
+		if !notes[i].day.Equal(notes[j].day) {
+			return notes[i].day.After(notes[j].day)
+		}
+		return notes[i].name > notes[j].name
+	})
+	return notes, nil
+}
+
 // previousDailyNote returns the newest Daily note dated strictly before today,
-// however old. Filenames are parsed under layout instead of sorted as strings,
-// so a layout that does not start with the date still works and an old note
-// edited today is not promoted by its modification time. Ties on one date go
-// to the greater filename.
+// however old.
 func previousDailyNote(notes dailyNotes) (string, bool, error) {
-	names, err := notes.names()
+	dated, err := notes.dated()
 	if err != nil {
 		return "", false, err
 	}
 	today := dateOf(notes.now)
-	best := ""
-	var bestDay time.Time
-	for _, name := range names {
-		parsed, err := time.Parse(notes.layout, strings.TrimSuffix(name, ".md"))
+	for _, note := range dated {
+		if note.day.Before(today) {
+			return filepath.Join(notes.dir, note.name), true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// lastCaptureID resolves the "last" argument of find and ask to an id: the id
+// of the newest stored capture, i.e. the last capture line carrying an id
+// column in the newest Daily note that holds one. A line captured before ids
+// existed has no id column, so it is skipped rather than matched, and a day
+// without captures never hides the day before it.
+func lastCaptureID(notes dailyNotes) (string, error) {
+	dated, err := notes.dated()
+	if err != nil {
+		return "", err
+	}
+	for _, note := range dated {
+		lines, err := captureLines(filepath.Join(notes.dir, note.name))
 		if err != nil {
-			continue
+			return "", err
 		}
-		day := dateOf(parsed)
-		if !day.Before(today) {
-			continue
-		}
-		if best == "" || day.After(bestDay) || day.Equal(bestDay) && name > best {
-			best, bestDay = name, day
+		for i := len(lines) - 1; i >= 0; i-- {
+			if m := idColumn.FindStringSubmatch(lines[i]); m != nil {
+				return m[1], nil
+			}
 		}
 	}
-	if best == "" {
-		return "", false, nil
-	}
-	return filepath.Join(notes.dir, best), true, nil
+	return "", errors.New("no capture to take as last")
 }
 
 // splitLines keeps each line's trailing newline, so joining the result
